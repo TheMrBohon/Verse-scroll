@@ -33,7 +33,7 @@ nav{border:0;border-top:1px solid var(--line);justify-content:space-around}
 #msg{margin:auto;padding:30px;text-align:center;color:var(--mut)}
 .on{color:var(--heart)}
 </style>
-<header><b>Verse Scroll</b><span><button id="ver">NLT</button><button id="go">Go to…</button></span></header>
+<header><b>Verse Scroll</b><span><button id="ver">NLT</button><button id="art">Art on</button><button id="go">Go to…</button></span></header>
 <main id="feed"><div id="msg">Loading the King James Bible…</div></main>
 <nav>
 <button id="like">♡ Like</button><button id="save">☆ Save</button><button id="copy">Copy</button><button id="list">Saved</button>
@@ -136,6 +136,7 @@ async function addPhoto(el,i,t){
   const list=await photos(queryFor(t,V[i])); if(!list.length)return;
   const p=list[i%list.length], img=new Image();
   img.onload=()=>{
+    if(el.dataset.art)return;
     el.style.backgroundImage=`linear-gradient(#0007,#0007),url("${p.thumburl}")`;
     const a=el.querySelector('.credit.photo')||el.appendChild(Object.assign(document.createElement('a'),{className:'credit photo',target:'_blank',rel:'noopener'}));
     a.href=p.descriptionurl; a.textContent=`Photo: ${plain(p.extmetadata?.Artist?.value).slice(0,50)||'Wikimedia Commons'} · ${p.extmetadata?.LicenseShortName?.value||''}`;
@@ -159,6 +160,33 @@ async function fill(el){
   setText(p,t); el.dataset.text=t; addPhoto(el,i,t);
 }
 const seen=new IntersectionObserver(es=>es.forEach(e=>{if(e.isIntersecting&&!e.target.dataset.done){e.target.dataset.done=1;fill(e.target)}}),{root:feed,rootMargin:'200% 0px'});
+// AI illustrations (Pollinations, free and keyless): one at a time, spaced out to respect its limit
+let art=load('art',true), busy=false, nextAt=0, timer;
+const made=new Set(), tries=new Map();
+const artUrl=i=>'https://image.pollinations.ai/prompt/'+encodeURIComponent('Painterly storybook illustration, ancient biblical setting, figures seen from a distance, no close-up faces, do not depict God, no text or lettering. Scene illustrating: '+V[i].t.replace(/[\[\]#¶]/g,'').slice(0,350))+`?width=576&height=1024&seed=${i+1}&safe=true`;
+function paint(el){
+  const i=+el.dataset.i; if(!art||!made.has(i))return;
+  el.dataset.art=1; el.style.backgroundImage=`linear-gradient(#0006,#0006),url("${artUrl(i)}")`;
+  const c=el.querySelector('.credit.photo')||el.appendChild(Object.assign(document.createElement('a'),{className:'credit photo'}));
+  c.removeAttribute('href'); c.onclick=e=>e.stopPropagation(); c.textContent='AI illustration · Pollinations';
+}
+function pump(){
+  clearTimeout(timer);
+  if(!art||busy||!V.length||document.hidden)return;
+  const i=[cur,cur+1,cur+2,cur+3].find(k=>k<V.length&&!made.has(k)&&(tries.get(k)||0)<3);
+  if(i===undefined)return;
+  const wait=nextAt-Date.now();
+  if(wait>0){timer=setTimeout(pump,wait);return}
+  busy=true; nextAt=Date.now()+16000;
+  const img=new Image(); let over=false;
+  const done=ok=>{if(over)return;over=true;clearTimeout(limit);busy=false;
+    if(ok){made.add(i);const el=feed.querySelector(`[data-i="${i}"]`);if(el)paint(el)}
+    else{tries.set(i,(tries.get(i)||0)+1);nextAt=Date.now()+30000}
+    pump()};
+  const limit=setTimeout(()=>done(false),90000);
+  img.onload=()=>done(true); img.onerror=()=>done(false); img.src=artUrl(i);
+}
+addEventListener('visibilitychange',pump);
 function card(i){
   const x=V[i], el=document.createElement('section'), p=document.createElement('p'), s=document.createElement('small');
   el.className='card'; el.dataset.i=i;
@@ -167,6 +195,7 @@ function card(i){
   s.textContent=x.ref; el.append(p,s);
   if(ver==='NLT')el.append(Object.assign(document.createElement('span'),{className:'credit',textContent:'NLT © Tyndale House Foundation',style:'bottom:20px'}));
   seen.observe(el);
+  paint(el);
   let last=0;
   el.addEventListener('click',()=>{const now=Date.now();if(now-last<320){like(i,true);const h=document.createElement('div');h.className='pop';h.textContent='♥';el.append(h);setTimeout(()=>h.remove(),800);last=0}else last=now});
   return el;
@@ -186,6 +215,7 @@ function update(){
   $('like').textContent=likes.has(r)?'♥ Liked':'♡ Like'; $('like').classList.toggle('on',likes.has(r));
   $('save').textContent=saves.has(r)?'★ Saved':'☆ Save';
   store('pos',r);
+  clearTimeout(timer); timer=setTimeout(pump,800);
 }
 let idle;
 feed.addEventListener('scroll',()=>{
@@ -206,6 +236,8 @@ $('copy').onclick=async()=>{if(!V.length)return;const x=V[cur];let m='Copied';tr
 $('ver').textContent=ver;
 $('ver').onclick=()=>{ver=ver==='NLT'?'KJV':'NLT';store('ver',ver);$('ver').textContent=ver;if(!V.length)return;if(ver==='NLT')$('keyDlg').showModal();show(cur)};
 $('keyOk').onclick=()=>{key=$('key').value.trim();store('key',key);chapterText.clear();bible=null;$('keyDlg').close();if(V.length)show(cur)};
+$('art').textContent=art?'Art on':'Art off';
+$('art').onclick=()=>{art=!art;store('art',art);$('art').textContent=art?'Art on':'Art off';if(V.length)show(cur)};
 const opts=(sel,arr)=>sel.replaceChildren(...arr.map(a=>new Option(a,a)));
 const chapters=()=>{opts($('chap'),[...new Set(V.filter(x=>x.b===$('book').value).map(x=>x.c))]);verses()};
 const verses=()=>opts($('vs'),V.filter(x=>x.b===$('book').value&&x.c==$('chap').value).map(x=>x.v));
