@@ -46,12 +46,13 @@ dialog h2{font-size:17px;margin-bottom:12px}
 dialog select,dialog button{width:100%;padding:12px;margin-bottom:10px;border:1px solid var(--line);border-radius:10px;background:var(--bg);text-align:left}
 dialog .c{text-align:center}
 </style>
-<dialog id="keyDlg"><h2>NLT key</h2><input id="key" placeholder="Paste your api.nlt.to key" autocomplete="off" autocapitalize="off" style="width:100%;padding:12px;margin-bottom:10px;border:1px solid var(--line);border-radius:10px;background:var(--bg);color:var(--fg);font:inherit"><button class="c" id="keyOk">Save key</button><button class="c" data-close>Cancel</button></dialog>
+<dialog id="keyDlg"><h2>NLT key</h2><input id="key" placeholder="Paste your API.Bible key" autocomplete="off" autocapitalize="off" style="width:100%;padding:12px;margin-bottom:10px;border:1px solid var(--line);border-radius:10px;background:var(--bg);color:var(--fg);font:inherit"><button class="c" id="keyOk">Save key</button><button class="c" data-close>Cancel</button></dialog>
 <dialog id="jump"><h2>Go to a passage</h2>
 <select id="book" aria-label="Book"></select><select id="chap" aria-label="Chapter"></select><select id="vs" aria-label="Verse"></select>
 <button class="c" id="jumpOk">Go</button><button class="c" data-close>Cancel</button></dialog>
 <dialog id="savedDlg"><h2>Saved and liked</h2><div id="savedList"></div><button class="c" data-close>Close</button></dialog>
 
+<script src="https://cdn.scripture.api.bible/fums/fumsV3.min.js" async></script>
 <script type="module">
 const $=id=>document.getElementById(id), feed=$('feed');
 const ORDER='Genesis,Exodus,Leviticus,Numbers,Deuteronomy,Joshua,Judges,Ruth,1 Samuel,2 Samuel,1 Kings,2 Kings,1 Chronicles,2 Chronicles,Ezra,Nehemiah,Esther,Job,Psalms,Proverbs,Ecclesiastes,Song of Solomon,Isaiah,Jeremiah,Lamentations,Ezekiel,Daniel,Hosea,Joel,Amos,Obadiah,Jonah,Micah,Nahum,Habakkuk,Zephaniah,Haggai,Zechariah,Malachi,Matthew,Mark,Luke,John,Acts,Romans,1 Corinthians,2 Corinthians,Galatians,Ephesians,Philippians,Colossians,1 Thessalonians,2 Thessalonians,1 Timothy,2 Timothy,Titus,Philemon,Hebrews,James,1 Peter,2 Peter,1 John,2 John,3 John,Jude,Revelation'.split(',');
@@ -93,18 +94,24 @@ function scene(t){
 }
 // NLT (fetched a chapter at a time from Tyndale) and photos (Wikimedia Commons)
 let ver=load('ver','NLT'), key=load('key','');
-const OSIS='Gen,Exod,Lev,Num,Deut,Josh,Judg,Ruth,1Sam,2Sam,1Kgs,2Kgs,1Chr,2Chr,Ezra,Neh,Esth,Job,Ps,Prov,Eccl,Song,Isa,Jer,Lam,Ezek,Dan,Hos,Joel,Amos,Obad,Jonah,Mic,Nah,Hab,Zeph,Hag,Zech,Mal,Matt,Mark,Luke,John,Acts,Rom,1Cor,2Cor,Gal,Eph,Phil,Col,1Thess,2Thess,1Tim,2Tim,Titus,Phlm,Heb,Jas,1Pet,2Pet,1John,2John,3John,Jude,Rev'.split(',');
-const chapterText=new Map();
+const USFM='GEN,EXO,LEV,NUM,DEU,JOS,JDG,RUT,1SA,2SA,1KI,2KI,1CH,2CH,EZR,NEH,EST,JOB,PSA,PRO,ECC,SNG,ISA,JER,LAM,EZK,DAN,HOS,JOL,AMO,OBA,JON,MIC,NAM,HAB,ZEP,HAG,ZEC,MAL,MAT,MRK,LUK,JHN,ACT,ROM,1CO,2CO,GAL,EPH,PHP,COL,1TH,2TH,1TI,2TI,TIT,PHM,HEB,JAS,1PE,2PE,1JN,2JN,3JN,JUD,REV'.split(',');
+const chapterText=new Map(); let bible;
+const api=path=>fetch('https://rest.api.bible/v1'+path,{headers:{'api-key':key}}).then(r=>{if(!r.ok)throw new Error(r.status);return r.json()});
+function findNLT(){
+  return bible||=api('/bibles?language=eng').then(j=>{
+    const n=j.data.find(b=>/^NLT/i.test(b.abbreviationLocal||b.abbreviation||'')||/new living translation/i.test(b.name));
+    if(!n)throw new Error('nonlt');return n.id;
+  }).catch(e=>{bible=null;throw e});
+}
 function getChapter(x){
-  const id=`${OSIS[rank(x.b)]}.${x.c}`;
-  if(!chapterText.has(id))chapterText.set(id,fetch(`https://api.nlt.to/api/passages?ref=${id}&version=NLT&key=${encodeURIComponent(key||'TEST')}`)
-    .then(r=>{if(!r.ok)throw new Error(r.status);return r.text()})
-    .then(html=>{
-      const d=new DOMParser().parseFromString(html,'text/html'), out={};
-      d.querySelectorAll('.tn,.a-tn,.tn-ref,.vn,h2,h3,h4').forEach(e=>e.remove());
-      d.querySelectorAll('p,br').forEach(e=>e.after(' '));
-      d.querySelectorAll('verse_export').forEach(e=>{const n=e.getAttribute('vn');out[n]=((out[n]||'')+' '+e.textContent).replace(/\s+/g,' ').trim()});
-      if(!Object.keys(out).length)throw new Error('no verses');
+  const id=`${USFM[rank(x.b)]}.${x.c}`;
+  if(!chapterText.has(id))chapterText.set(id,findNLT()
+    .then(b=>api(`/bibles/${b}/chapters/${id}?content-type=text&include-verse-numbers=true&include-titles=false&include-notes=false&include-chapter-numbers=false&fums-version=3`))
+    .then(j=>{
+      try{window.fums?.('trackView',j.meta.fumsToken)}catch{}
+      const out={}, parts=j.data.content.split(/\[(\d+(?:-\d+)?)\]/);
+      for(let k=1;k<parts.length;k+=2){const [f,l=f]=parts[k].split('-').map(Number),t=parts[k+1].replace(/¶/g,'').replace(/\s+/g,' ').trim();for(let v=f;v<=l;v++)out[v]=t}
+      if(!Object.keys(out).length)throw new Error('empty');
       return out;
     }).catch(e=>{chapterText.delete(id);throw e}));
   return chapterText.get(id);
@@ -139,7 +146,7 @@ async function fill(el){
   let t=x.t;
   if(ver==='NLT'){
     try{t=(await getChapter(x))[x.v]||'(The NLT does not include this verse in its main text.)';s.textContent=x.ref+' · NLT'}
-    catch{setText(p,'The NLT didn’t load. Check your key and connection, or tap NLT above to switch to KJV.');el.dataset.done='';return}
+    catch(e){setText(p,e.message==='nonlt'?'Your API.Bible key doesn’t include the NLT yet. Add it to your app in the API.Bible dashboard, then reload.':`The NLT didn’t load (${e.message}). Check your key and connection, or tap NLT above to switch to KJV.`);el.dataset.done='';return}
   }
   setText(p,t); el.dataset.text=t; addPhoto(el,i,t);
 }
@@ -189,8 +196,8 @@ $('save').onclick=()=>{if(!V.length)return;const r=V[cur].ref;saves.has(r)?saves
 $('copy').onclick=async()=>{if(!V.length)return;const x=V[cur];let m='Copied';try{const t=feed.querySelector(`[data-i="${cur}"]`)?.dataset.text;if(!t)throw 0;await navigator.clipboard.writeText(`${t.replace(/[\[\]]/g,'')} (${x.ref}, ${ver})`)}catch{m='Copy blocked'}$('copy').textContent=m;setTimeout(()=>$('copy').textContent='Copy',1200)};
 
 $('ver').textContent=ver;
-$('ver').onclick=()=>{ver=ver==='NLT'?'KJV':'NLT';store('ver',ver);$('ver').textContent=ver;if(!V.length)return;if(ver==='NLT'&&!key)$('keyDlg').showModal();show(cur)};
-$('keyOk').onclick=()=>{key=$('key').value.trim();store('key',key);chapterText.clear();$('keyDlg').close();if(V.length)show(cur)};
+$('ver').onclick=()=>{ver=ver==='NLT'?'KJV':'NLT';store('ver',ver);$('ver').textContent=ver;if(!V.length)return;if(ver==='NLT')$('keyDlg').showModal();show(cur)};
+$('keyOk').onclick=()=>{key=$('key').value.trim();store('key',key);chapterText.clear();bible=null;$('keyDlg').close();if(V.length)show(cur)};
 const opts=(sel,arr)=>sel.replaceChildren(...arr.map(a=>new Option(a,a)));
 const chapters=()=>{opts($('chap'),[...new Set(V.filter(x=>x.b===$('book').value).map(x=>x.c))]);verses()};
 const verses=()=>opts($('vs'),V.filter(x=>x.b===$('book').value&&x.c==$('chap').value).map(x=>x.v));
