@@ -1,0 +1,225 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Verse Scroll</title>
+<meta name="claude:search" content="A Bible reader that shows one King James Version verse per screen in a vertical swipe feed, like a social media feed. Double-tap to like, save verses, copy them, and jump to any book and chapter.">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<style>
+:root{--bg:#faf6ee;--fg:#24201a;--mut:#8a8073;--line:#e6ded0;--heart:#d93a4f}
+@media (prefers-color-scheme:dark){:root{--bg:#111014;--fg:#eee9df;--mut:#948d82;--line:#2a2830}}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+*{box-sizing:border-box;margin:0;padding:0;-webkit-tap-highlight-color:transparent}
+html,body{height:100%;overflow:hidden;background:var(--bg);color:var(--fg);font:16px system-ui,sans-serif}
+button,select{font:inherit;color:inherit}
+body{display:flex;flex-direction:column;padding:env(safe-area-inset-top) 0 env(safe-area-inset-bottom)}
+</style>
+</head>
+<body>
+<style>
+header,nav{display:flex;justify-content:space-between;align-items:center;padding:10px 16px;border-bottom:1px solid var(--line)}
+header b{font:600 20px Georgia,serif}
+header button,nav button{background:none;border:0;padding:8px;min-height:44px}
+nav{border:0;border-top:1px solid var(--line);justify-content:space-around}
+#feed{flex:1;min-height:0;overflow-y:auto;scroll-snap-type:y mandatory;overscroll-behavior:contain;scrollbar-width:none}
+.card{height:100%;scroll-snap-align:start;scroll-snap-stop:always;display:flex;flex-direction:column;justify-content:center;align-items:center;gap:24px;padding:24px 30px;text-align:center;position:relative;user-select:none;-webkit-user-select:none;touch-action:manipulation}
+.card p{font-family:Georgia,serif;line-height:1.5;max-height:80%;overflow:auto}
+.card{color:#fff;background-size:cover;background-position:center;text-shadow:0 1px 8px #000c}
+.card .credit{position:absolute;left:8px;right:8px;bottom:6px;font-size:10px;color:#fffa}
+.card small{color:#fffd;font-size:15px;letter-spacing:.03em}
+.pop{position:absolute;text-shadow:none;font-size:110px;color:var(--heart);animation:pop .8s forwards;pointer-events:none;top:35%}
+@keyframes pop{0%{transform:scale(.3);opacity:0}30%{transform:scale(1.15);opacity:1}100%{transform:scale(1);opacity:0}}
+#msg{margin:auto;padding:30px;text-align:center;color:var(--mut)}
+.on{color:var(--heart)}
+</style>
+<header><b>Verse Scroll</b><span><button id="ver">NLT</button><button id="go">Go to…</button></span></header>
+<main id="feed"><div id="msg">Loading the King James Bible…</div></main>
+<nav>
+<button id="like">♡ Like</button><button id="save">☆ Save</button><button id="copy">Copy</button><button id="list">Saved</button>
+</nav>
+
+<style>
+dialog{margin:auto;width:min(92vw,420px);max-height:80%;border:1px solid var(--line);border-radius:16px;padding:18px;background:var(--bg);color:var(--fg)}
+dialog::backdrop{background:#0008}
+dialog h2{font-size:17px;margin-bottom:12px}
+dialog select,dialog button{width:100%;padding:12px;margin-bottom:10px;border:1px solid var(--line);border-radius:10px;background:var(--bg);text-align:left}
+dialog .c{text-align:center}
+</style>
+<dialog id="keyDlg"><h2>NLT key</h2><input id="key" placeholder="Paste your api.nlt.to key" autocomplete="off" autocapitalize="off" style="width:100%;padding:12px;margin-bottom:10px;border:1px solid var(--line);border-radius:10px;background:var(--bg);color:var(--fg);font:inherit"><button class="c" id="keyOk">Save key</button><button class="c" data-close>Cancel</button></dialog>
+<dialog id="jump"><h2>Go to a passage</h2>
+<select id="book" aria-label="Book"></select><select id="chap" aria-label="Chapter"></select><select id="vs" aria-label="Verse"></select>
+<button class="c" id="jumpOk">Go</button><button class="c" data-close>Cancel</button></dialog>
+<dialog id="savedDlg"><h2>Saved and liked</h2><div id="savedList"></div><button class="c" data-close>Close</button></dialog>
+
+<script type="module">
+const $=id=>document.getElementById(id), feed=$('feed');
+const ORDER='Genesis,Exodus,Leviticus,Numbers,Deuteronomy,Joshua,Judges,Ruth,1 Samuel,2 Samuel,1 Kings,2 Kings,1 Chronicles,2 Chronicles,Ezra,Nehemiah,Esther,Job,Psalms,Proverbs,Ecclesiastes,Song of Solomon,Isaiah,Jeremiah,Lamentations,Ezekiel,Daniel,Hosea,Joel,Amos,Obadiah,Jonah,Micah,Nahum,Habakkuk,Zephaniah,Haggai,Zechariah,Malachi,Matthew,Mark,Luke,John,Acts,Romans,1 Corinthians,2 Corinthians,Galatians,Ephesians,Philippians,Colossians,1 Thessalonians,2 Thessalonians,1 Timothy,2 Timothy,Titus,Philemon,Hebrews,James,1 Peter,2 Peter,1 John,2 John,3 John,Jude,Revelation'.split(',');
+const load=(k,d)=>{try{return JSON.parse(localStorage.getItem(k))??d}catch{return d}};
+const store=(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v))}catch{}};
+let V=[], at={}, cur=0, start=0, end=0;
+const likes=new Set(load('likes',[])), saves=new Set(load('saves',[]));
+const RADIUS=60;
+
+const rank=b=>{const i=ORDER.indexOf(b);return i<0?ORDER.findIndex(o=>o.startsWith(b)||b.startsWith(o)):i};
+function parse(verses){
+  V=Object.entries(verses).map(([ref,text],n)=>{
+    const m=ref.match(/^(.*) (\d+):(\d+)$/);
+    return m&&{ref,b:m[1],c:+m[2],v:+m[3],n,t:String(text).replace(/^#\s*/,'')};
+  }).filter(Boolean).sort((a,z)=>rank(a.b)-rank(z.b)||a.c-z.c||a.v-z.v||a.n-z.n);
+  V.forEach((x,i)=>at[x.ref]=i);
+}
+// Illustrated backgrounds, chosen by words in the verse
+const circ=(x,y,r,c,o=1)=>`<circle cx="${x}" cy="${y}" r="${r}" fill="${c}" opacity="${o}"/>`;
+const path=(d,c,o=1)=>`<path d="${d}" fill="${c}" opacity="${o}"/>`;
+const many=(n,fn)=>Array.from({length:n},(_,i)=>fn(i)).join('');
+const SCENES=[
+ [/\b(fire|flames?|burn\w*|altar|furnace|smoke)\b/i,'#1b0b0b','#8a2f12',many(7,i=>path(`M${i*65-30} 800Q${i*65} ${560+i%3*50} ${i*65+25} ${470+i%2*90}Q${i*65+40} 650 ${i*65+100} 800Z`,i%2?'#f08a24':'#c8401c',.6))],
+ [/\b(seas?|waters?|rivers?|floods?|fish\w*|ships?|rain|waves?|wells?|baptiz\w*)\b/i,'#14324f','#5d93a8',circ(290,170,45,'#f4e7c3',.8)+many(5,i=>path(`M0 ${520+i*55}Q100 ${485+i*55} 200 ${520+i*55}T400 ${520+i*55}V800H0Z`,'#0b2a40',.45))],
+ [/\b(night|stars?|moon|dark\w*|sleep|dreams?)\b/i,'#05071a','#27305c',many(90,i=>circ(i*137%400,i*89%560,i%7?1:2,'#fff',.8))+circ(300,140,38,'#e9e6d8')+circ(316,128,34,'#0c1030')+path('M0 700Q120 640 250 700T400 680V800H0Z','#05060f')],
+ [/\b(mountains?|mounts?|hills?|rocks?|stones?|wilderness|desert)\b/i,'#35385e','#d99a7a',path('M0 620L110 420L200 560L300 380L400 540V800H0Z','#5a4a66')+path('M0 700L90 570L190 680L290 530L400 660V800H0Z','#2e2a40')],
+ [/\b(trees?|garden|fruit\w*|vine\w*|leaf|leaves|olive|flowers?|forest)\b/i,'#173328','#8fae7e',many(9,i=>circ(i*50,640+i%3*30,55+i%2*20,i%2?'#1f4a33':'#2f6044')+`<rect x="${i*50-5}" y="670" width="10" height="130" fill="#14281d"/>`)],
+ [/\b(sheep|shepherd|fields?|sow\w*|seed|harvest|bread|corn|wheat|pastures?|flocks?|lands?|earth)\b/i,'#5b7896','#e8c98a',circ(90,430,55,'#fff0c4',.9)+path('M0 560Q140 500 400 590V800H0Z','#a8873f')+path('M0 660Q250 590 400 670V800H0Z','#6d5a2a')],
+ [/\b(light|sun|morning|glory|heavens?|angels?|joy|praise|rejoice\w*|LORD|God|Jesus|Christ)\b/i,'#4a5a8c','#f0b77e',many(12,i=>`<path d="M200 560L${i*90-300} -40L${i*90-265} -40Z" fill="#fff3d0" opacity=".12"/>`)+circ(200,560,90,'#ffe9b0',.9)+path('M0 600Q200 540 400 600V800H0Z','#3b3150')],
+];
+const QUERIES=['fire flames','ocean water','night sky stars','mountain landscape','forest trees','field landscape','sunrise'];
+const queryFor=t=>QUERIES[SCENES.findIndex(x=>x[0].test(t.replace(/[\[\]]/g,'')))]||'clouds sky';
+const SKY=['','#2c4a70','#b9a5b8',many(6,i=>circ(i*83,560+i%3*45,70,'#fff',.18))+path('M0 690Q200 630 400 690V800H0Z','#35344f')];
+const cache=new Map();
+function scene(t){
+  const s=SCENES.find(x=>x[0].test(t.replace(/[\[\]]/g,'')))||SKY;
+  if(!cache.has(s))cache.set(s,'url("data:image/svg+xml,'+encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 800" preserveAspectRatio="xMidYMid slice"><defs><linearGradient id="g" x2="0" y2="1"><stop stop-color="${s[1]}"/><stop offset="1" stop-color="${s[2]}"/></linearGradient></defs><rect width="400" height="800" fill="url(#g)"/>${s[3]}</svg>`)+'")');
+  return cache.get(s);
+}
+// NLT (fetched a chapter at a time from Tyndale) and photos (Wikimedia Commons)
+let ver=load('ver','NLT'), key=load('key','');
+const OSIS='Gen,Exod,Lev,Num,Deut,Josh,Judg,Ruth,1Sam,2Sam,1Kgs,2Kgs,1Chr,2Chr,Ezra,Neh,Esth,Job,Ps,Prov,Eccl,Song,Isa,Jer,Lam,Ezek,Dan,Hos,Joel,Amos,Obad,Jonah,Mic,Nah,Hab,Zeph,Hag,Zech,Mal,Matt,Mark,Luke,John,Acts,Rom,1Cor,2Cor,Gal,Eph,Phil,Col,1Thess,2Thess,1Tim,2Tim,Titus,Phlm,Heb,Jas,1Pet,2Pet,1John,2John,3John,Jude,Rev'.split(',');
+const chapterText=new Map();
+function getChapter(x){
+  const id=`${OSIS[rank(x.b)]}.${x.c}`;
+  if(!chapterText.has(id))chapterText.set(id,fetch(`https://api.nlt.to/api/passages?ref=${id}&version=NLT&key=${encodeURIComponent(key||'TEST')}`)
+    .then(r=>{if(!r.ok)throw new Error(r.status);return r.text()})
+    .then(html=>{
+      const d=new DOMParser().parseFromString(html,'text/html'), out={};
+      d.querySelectorAll('.tn,.a-tn,.tn-ref,.vn,h2,h3,h4').forEach(e=>e.remove());
+      d.querySelectorAll('p,br').forEach(e=>e.after(' '));
+      d.querySelectorAll('verse_export').forEach(e=>{const n=e.getAttribute('vn');out[n]=((out[n]||'')+' '+e.textContent).replace(/\s+/g,' ').trim()});
+      if(!Object.keys(out).length)throw new Error('no verses');
+      return out;
+    }).catch(e=>{chapterText.delete(id);throw e}));
+  return chapterText.get(id);
+}
+const photoLists=new Map();
+function photos(q){
+  if(!photoLists.has(q))photoLists.set(q,fetch('https://commons.wikimedia.org/w/api.php?'+new URLSearchParams({action:'query',format:'json',origin:'*',generator:'search',gsrnamespace:6,gsrlimit:40,gsrsearch:q+' filetype:bitmap haswbstatement:P6731=Q63348049',prop:'imageinfo',iiprop:'url|extmetadata',iiurlwidth:960}))
+    .then(r=>r.json()).then(j=>Object.values(j.query?.pages||{}).map(p=>p.imageinfo?.[0]).filter(Boolean))
+    .catch(()=>{photoLists.delete(q);return[]}));
+  return photoLists.get(q);
+}
+const plain=h=>new DOMParser().parseFromString(h||'','text/html').body.textContent.trim();
+async function addPhoto(el,i,t){
+  const list=await photos(queryFor(t)); if(!list.length)return;
+  const p=list[i%list.length], img=new Image();
+  img.onload=()=>{
+    el.style.backgroundImage=`linear-gradient(#0007,#0007),url("${p.thumburl}")`;
+    const a=el.querySelector('.credit.photo')||el.appendChild(Object.assign(document.createElement('a'),{className:'credit photo',target:'_blank',rel:'noopener'}));
+    a.href=p.descriptionurl; a.textContent=`Photo: ${plain(p.extmetadata?.Artist?.value).slice(0,50)||'Wikimedia Commons'} · ${p.extmetadata?.LicenseShortName?.value||''}`;
+    a.onclick=e=>e.stopPropagation();
+  };
+  img.src=p.thumburl;
+}
+function setText(p,t){
+  p.replaceChildren();
+  t.split(/(\[[^\]]*\])/).forEach(part=>{if(part[0]==='['){const e=document.createElement('em');e.textContent=part.slice(1,-1);p.append(e)}else p.append(part)});
+  p.style.fontSize=(t.length<90?30:t.length<180?25:t.length<300?21:18)+'px';
+}
+// Only cards near the screen load text and photos, to stay within API limits
+async function fill(el){
+  const i=+el.dataset.i, x=V[i], p=el.querySelector('p'), s=el.querySelector('small');
+  let t=x.t;
+  if(ver==='NLT'){
+    try{t=(await getChapter(x))[x.v]||'(The NLT does not include this verse in its main text.)';s.textContent=x.ref+' · NLT'}
+    catch{setText(p,'The NLT didn’t load. Check your key and connection, or tap NLT above to switch to KJV.');el.dataset.done='';return}
+  }
+  setText(p,t); el.dataset.text=t; addPhoto(el,i,t);
+}
+const seen=new IntersectionObserver(es=>es.forEach(e=>{if(e.isIntersecting&&!e.target.dataset.done){e.target.dataset.done=1;fill(e.target)}}),{root:feed,rootMargin:'200% 0px'});
+function card(i){
+  const x=V[i], el=document.createElement('section'), p=document.createElement('p'), s=document.createElement('small');
+  el.className='card'; el.dataset.i=i;
+  el.style.backgroundImage='linear-gradient(#0006,#0006),'+scene(x.t);
+  if(ver==='KJV')setText(p,x.t); else p.textContent='…';
+  s.textContent=x.ref; el.append(p,s);
+  if(ver==='NLT')el.append(Object.assign(document.createElement('span'),{className:'credit',textContent:'NLT © Tyndale House Foundation',style:'bottom:20px'}));
+  seen.observe(el);
+  let last=0;
+  el.addEventListener('click',()=>{const now=Date.now();if(now-last<320){like(i,true);const h=document.createElement('div');h.className='pop';h.textContent='♥';el.append(h);setTimeout(()=>h.remove(),800);last=0}else last=now});
+  return el;
+}
+function show(i){
+  cur=Math.max(0,Math.min(V.length-1,i));
+  seen.disconnect();
+  start=Math.max(0,cur-RADIUS); end=Math.min(V.length,cur+RADIUS+1);
+  const f=document.createDocumentFragment();
+  for(let k=start;k<end;k++)f.append(card(k));
+  feed.replaceChildren(f);
+  feed.scrollTop=(cur-start)*feed.clientHeight;
+  update();
+}
+function update(){
+  const r=V[cur].ref;
+  $('like').textContent=likes.has(r)?'♥ Liked':'♡ Like'; $('like').classList.toggle('on',likes.has(r));
+  $('save').textContent=saves.has(r)?'★ Saved':'☆ Save';
+  store('pos',r);
+}
+let idle;
+feed.addEventListener('scroll',()=>{
+  if(!V.length||!feed.clientHeight)return;
+  const i=Math.min(end-1,start+Math.round(feed.scrollTop/feed.clientHeight));
+  if(i!==cur){cur=i;update()}
+  clearTimeout(idle);
+  idle=setTimeout(()=>{if((cur-start<10&&start>0)||(end-cur<11&&end<V.length))show(cur)},200);
+});
+addEventListener('resize',()=>V.length&&show(cur));
+addEventListener('keydown',e=>{if(!V.length||document.querySelector('dialog[open]'))return;const d={ArrowDown:1,ArrowUp:-1}[e.key];if(d){e.preventDefault();feed.scrollBy({top:d*feed.clientHeight,behavior:'smooth'})}});
+
+function like(i,only){const r=V[i].ref;if(likes.has(r)&&!only)likes.delete(r);else likes.add(r);store('likes',[...likes]);update()}
+$('like').onclick=()=>V.length&&like(cur);
+$('save').onclick=()=>{if(!V.length)return;const r=V[cur].ref;saves.has(r)?saves.delete(r):saves.add(r);store('saves',[...saves]);update()};
+$('copy').onclick=async()=>{if(!V.length)return;const x=V[cur];let m='Copied';try{const t=feed.querySelector(`[data-i="${cur}"]`)?.dataset.text;if(!t)throw 0;await navigator.clipboard.writeText(`${t.replace(/[\[\]]/g,'')} (${x.ref}, ${ver})`)}catch{m='Copy blocked'}$('copy').textContent=m;setTimeout(()=>$('copy').textContent='Copy',1200)};
+
+$('ver').textContent=ver;
+$('ver').onclick=()=>{ver=ver==='NLT'?'KJV':'NLT';store('ver',ver);$('ver').textContent=ver;if(!V.length)return;if(ver==='NLT'&&!key)$('keyDlg').showModal();show(cur)};
+$('keyOk').onclick=()=>{key=$('key').value.trim();store('key',key);chapterText.clear();$('keyDlg').close();if(V.length)show(cur)};
+const opts=(sel,arr)=>sel.replaceChildren(...arr.map(a=>new Option(a,a)));
+const chapters=()=>{opts($('chap'),[...new Set(V.filter(x=>x.b===$('book').value).map(x=>x.c))]);verses()};
+const verses=()=>opts($('vs'),V.filter(x=>x.b===$('book').value&&x.c==$('chap').value).map(x=>x.v));
+$('book').onchange=chapters; $('chap').onchange=verses;
+$('go').onclick=()=>{if(!V.length)return;const x=V[cur];$('book').value=x.b;chapters();$('chap').value=x.c;verses();$('vs').value=x.v;$('jump').showModal()};
+$('jumpOk').onclick=()=>{$('jump').close();show(at[`${$('book').value} ${$('chap').value}:${$('vs').value}`]??cur)};
+$('list').onclick=()=>{
+  if(!V.length)return;
+  const refs=[...new Set([...saves,...likes])].filter(r=>r in at).sort((a,b)=>at[a]-at[b]);
+  $('savedList').replaceChildren(...(refs.length?refs.map(r=>{const b=document.createElement('button');b.textContent=(saves.has(r)?'★ ':'')+(likes.has(r)?'♥ ':'')+r;b.onclick=()=>{$('savedDlg').close();show(at[r])};return b}):[Object.assign(document.createElement('p'),{textContent:'Nothing yet. Double-tap a verse or tap Save.',style:'margin-bottom:12px'})]));
+  $('savedDlg').showModal();
+};
+document.querySelectorAll('[data-close]').forEach(b=>b.onclick=()=>b.closest('dialog').close());
+
+async function boot(){
+  for(const url of ['https://unpkg.com/es-kjv','https://cdn.jsdelivr.net/npm/es-kjv/+esm']){
+    try{
+      const m=await import(url);
+      parse(m.verses||m.default?.verses);
+      if(!V.length)throw new Error('empty');
+      opts($('book'),[...new Set(V.map(x=>x.b))]);
+      show(at[load('pos','')]??0);
+      if(ver==='NLT'&&!key)$('keyDlg').showModal();
+      return;
+    }catch(e){console.warn(url,e)}
+  }
+  $('msg').textContent='The Bible text didn’t load. Check your connection and reload.';
+}
+boot();
+</script>
+</body>
+</html>
