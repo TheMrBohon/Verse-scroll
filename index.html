@@ -83,8 +83,16 @@ const SCENES=[
  [/\b(sheep|shepherd|fields?|sow\w*|seed|harvest|bread|corn|wheat|pastures?|flocks?|lands?|earth)\b/i,'#5b7896','#e8c98a',circ(90,430,55,'#fff0c4',.9)+path('M0 560Q140 500 400 590V800H0Z','#a8873f')+path('M0 660Q250 590 400 670V800H0Z','#6d5a2a')],
  [/\b(light|sun|morning|glory|heavens?|angels?|joy|praise|rejoice\w*|LORD|God|Jesus|Christ)\b/i,'#4a5a8c','#f0b77e',many(12,i=>`<path d="M200 560L${i*90-300} -40L${i*90-265} -40Z" fill="#fff3d0" opacity=".12"/>`)+circ(200,560,90,'#ffe9b0',.9)+path('M0 600Q200 540 400 600V800H0Z','#3b3150')],
 ];
-const QUERIES=['fire flames','ocean water','night sky stars','mountain landscape','forest trees','field landscape','sunrise'];
-const queryFor=t=>QUERIES[SCENES.findIndex(x=>x[0].test(t.replace(/[\[\]]/g,'')))]||'clouds sky';
+const SUBJECTS=[['sheep flock',/\b(sheep|lambs?|shepherds?|flocks?)\b/gi],['lion',/\b(lions?)\b/gi],['eagle flying',/\b(eagles?)\b/gi],['dove bird',/\b(doves?|pigeons?)\b/gi],['horse',/\b(horses?|chariots?)\b/gi],['camel desert',/\b(camels?)\b/gi],['donkey',/\b(ass(es)?|donkeys?|colt)\b/gi],['cattle pasture',/\b(cattle|oxen|ox|cows?|calf|calves|bulls?)\b/gi],['snake',/\b(serpents?|snakes?|vipers?)\b/gi],['fish underwater',/\b(fish(es)?|fishermen)\b/gi],['bird in flight',/\b(birds?|sparrows?|fowls?|ravens?)\b/gi],['fishing boat',/\b(ships?|boats?|fishing|nets?|sail\w*)\b/gi],['storm lightning',/\b(storms?|tempests?|whirlwind|thunder\w*|lightnings?)\b/gi],['rainbow',/\b(rainbow|bow in the cloud)\b/gi],['rain drops',/\b(rain\w*|showers?)\b/gi],['snow winter landscape',/\b(snow\w*|winter|frost)\b/gi],['river',/\b(rivers?|streams?|brooks?|Jordan)\b/gi],['water spring well',/\b(wells?|fountains?|thirst\w*|springs? of water)\b/gi],['ocean waves',/\b(seas?|waves?|floods?|deep waters?)\b/gi],['desert sand dunes',/\b(desert|wilderness|sand)\b/gi],['mountain peak',/\b(mountains?|mounts?|hills?|Sinai|Zion)\b/gi],['rock cliff',/\b(rocks?|stones?|cliffs?)\b/gi],['vineyard grapes',/\b(vines?|vineyards?|grapes?|wine)\b/gi],['olive tree',/\b(olives?|oil)\b/gi],['wheat field',/\b(wheat|corn|grain|barley|harvest|reap\w*|sow\w*|seeds?)\b/gi],['bread loaf',/\b(bread|loaf|loaves|manna|feast)\b/gi],['fruit orchard',/\b(fruits?|figs?|garden|Eden)\b/gi],['wildflowers meadow',/\b(flowers?|lil(y|ies)|rose|grass|blossom\w*)\b/gi],['forest trees',/\b(trees?|forest|cedars?|branch(es)?|leaf|leaves|roots?)\b/gi],['campfire flames',/\b(fire|flames?|burn\w*|furnace)\b/gi],['candle flame',/\b(candles?|lamps?|candlestick)\b/gi],['milky way stars',/\b(stars?|heavens|night)\b/gi],['moon night sky',/\b(moon)\b/gi],['sunrise',/\b(sunrise|morning|dawn|light|sun|shine\w*|glory)\b/gi],['old city Jerusalem',/\b(Jerusalem|city|cities|walls?|gates?)\b/gi],['ancient temple ruins',/\b(temple|tabernacle|altar|sanctuary|priests?)\b/gi],['dirt path countryside',/\b(path|way|walk\w*|journey|road)\b/gi],['door old wooden',/\b(doors?|knock\w*)\b/gi],['wooden cross sunset',/\b(cross|crucif\w*|Calvary|Golgotha)\b/gi],['ancient manuscript scroll',/\b(scrolls?|book|written|scriptures?|commandments?|law)\b/gi],['nomad tent',/\b(tents?|dwell\w*)\b/gi],['crown jewels',/\b(crowns?|kings?|throne|reign\w*)\b/gi],['ancient sword armor',/\b(swords?|battle|wars?|armou?r|shields?|enem(y|ies))\b/gi],['gold coins',/\b(gold|silver|money|riches|treasure)\b/gi],['mother and baby hands',/\b(mother|womb|birth|infant|babes?)\b/gi],['praying hands',/\b(pray\w*|supplication)\b/gi],['clouds sunbeams',/\b(clouds?|spirit|angels?)\b/gi]];
+function best(t){let q=null,n=0;for(const [name,re] of SUBJECTS){const c=(t.match(re)||[]).length;if(c>n){n=c;q=name}}return[q,n]}
+const themes=new Map();
+// The verse's own subject first; otherwise what its chapter is mostly about
+function queryFor(t,x){
+  const own=best((t+' '+x.t).replace(/[\[\]]/g,''))[0]; if(own)return own;
+  const id=x.b+x.c;
+  if(!themes.has(id)){const[q,n]=best(V.filter(y=>y.b===x.b&&y.c===x.c).map(y=>y.t).join(' '));themes.set(id,n>1?q:'calm landscape')}
+  return themes.get(id);
+}
 const SKY=['','#2c4a70','#b9a5b8',many(6,i=>circ(i*83,560+i%3*45,70,'#fff',.18))+path('M0 690Q200 630 400 690V800H0Z','#35344f')];
 const cache=new Map();
 function scene(t){
@@ -125,7 +133,7 @@ function photos(q){
 }
 const plain=h=>new DOMParser().parseFromString(h||'','text/html').body.textContent.trim();
 async function addPhoto(el,i,t){
-  const list=await photos(queryFor(t)); if(!list.length)return;
+  const list=await photos(queryFor(t,V[i])); if(!list.length)return;
   const p=list[i%list.length], img=new Image();
   img.onload=()=>{
     el.style.backgroundImage=`linear-gradient(#0007,#0007),url("${p.thumburl}")`;
